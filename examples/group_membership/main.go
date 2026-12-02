@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"html"
 	"net/http"
 
 	oidclogin "github.com/reddec/oidc-login"
@@ -44,7 +43,7 @@ func main() {
 	editor.HandleFunc("/editor/dashboard", func(writer http.ResponseWriter, request *http.Request) {
 		name := oidclogin.User(request)
 		writer.Header().Set("Content-Type", "text/html")
-		_, _ = writer.Write([]byte("<html><body><h1>Editor dashboard for " + html.EscapeString(name) + "</h1></body></html>"))
+		_, _ = writer.Write([]byte("<html><body><h1>Editor dashboard for " + name + "</h1></body></html>"))
 	})
 
 	// open to all authenticated users
@@ -52,7 +51,7 @@ func main() {
 	private.HandleFunc("/private/hello", func(writer http.ResponseWriter, request *http.Request) {
 		name := oidclogin.User(request)
 		writer.Header().Set("Content-Type", "text/html")
-		_, _ = writer.Write([]byte("<html><body><h1>Hello, " + html.EscapeString(name) + "</h1></body></html>"))
+		_, _ = writer.Write([]byte("<html><body><h1>Hello, " + name + "</h1></body></html>"))
 	})
 
 	// restrict each group to allowed roles

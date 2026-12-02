@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"html"
 	"net/http"
 	"time"
 
@@ -39,7 +38,7 @@ func main() {
 	http.HandleFunc("/profile", func(writer http.ResponseWriter, request *http.Request) {
 		user := oidclogin.User(request)
 		writer.Header().Set("Content-Type", "text/html")
-		_, _ = writer.Write([]byte("<html><body><h1>Hello, " + html.EscapeString(user) + "!</h1></body></html>"))
+		_, _ = writer.Write([]byte("<html><body><h1>Hello, " + user + "!</h1></body></html>"))
 	})
 
 	// start

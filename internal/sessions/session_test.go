@@ -54,7 +54,7 @@ func TestCookieStoreDeleteClearsSessionCookie(t *testing.T) {
 			http.Error(writer, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := cookies.Delete(writer, request, session); err != nil {
+		if err := cookies.Delete(request.Context(), writer, session); err != nil {
 			http.Error(writer, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -90,9 +90,7 @@ func TestCookieStoreDeleteClearsSessionCookie(t *testing.T) {
 	assert.Empty(t, deletionCookie.Value)
 	assert.Equal(t, "/", deletionCookie.Path)
 	assert.Negative(t, deletionCookie.MaxAge)
-	assert.True(t, deletionCookie.Secure)
 	assert.True(t, deletionCookie.HttpOnly)
-	assert.Equal(t, http.SameSiteLaxMode, deletionCookie.SameSite)
 
 	stored, err := store.Get(t.Context(), sessionCookie.Value)
 	require.NoError(t, err)

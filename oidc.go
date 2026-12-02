@@ -594,7 +594,7 @@ func (svc *OIDC) logout(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	if err := svc.sessions.Delete(writer, request, session); err != nil {
+	if err := svc.sessions.Delete(request.Context(), writer, session); err != nil {
 		svc.logWarn("destroy session on logout:", err)
 	}
 
