@@ -51,7 +51,7 @@ if err != nil {
 private := http.NewServeMux()
 private.HandleFunc("/hello", func(w http.ResponseWriter, r *http.Request) {
     name := oidclogin.User(r)
-    fmt.Fprintf(w, "<html><body><h1>Hello, %s!</h1></body></html>", name)
+    fmt.Fprintf(w, "<html><body><h1>Hello, %s!</h1></body></html>", html.EscapeString(name))
 })
 
 // Secure the entire mux at the root. The OIDC callback (<prefix>/callback) and

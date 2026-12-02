@@ -76,37 +76,38 @@ func (tss *CookieStore[T]) Save(writer http.ResponseWriter, req *http.Request, s
 		return fmt.Errorf("save session: %w", err)
 	}
 
-	http.SetCookie(writer, &http.Cookie{
+	cookie := tss.cookie(req, session.ID)
+	cookie.Expires = time.Now().Add(tss.sessionTTL)
+	http.SetCookie(writer, cookie)
+	return nil
+}
+
+func (tss *CookieStore[T]) Delete(writer http.ResponseWriter, req *http.Request, session *Session[T]) error {
+	cookie := tss.cookie(req, "")
+	cookie.MaxAge = -1
+	http.SetCookie(writer, cookie)
+	return tss.deleteItem(req.Context(), session.ID) // delete it after cookie removal to increase chances to clear session
+}
+
+func (tss *CookieStore[T]) DeleteUnparsed(writer http.ResponseWriter, req *http.Request) error {
+	cookie := tss.cookie(req, "")
+	cookie.MaxAge = -1
+	http.SetCookie(writer, cookie)
+	if sessionCookie, err := req.Cookie(tss.cookieName); err == nil {
+		return tss.deleteItem(req.Context(), sessionCookie.Value)
+	}
+	return nil
+}
+
+func (tss *CookieStore[T]) cookie(req *http.Request, value string) *http.Cookie {
+	return &http.Cookie{
 		Name:     tss.cookieName,
-		Value:    session.ID,
+		Value:    value,
 		Path:     "/",
 		Secure:   utils.HTTPInfo(req, tss.trustProxy).Proto() == "https",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(tss.sessionTTL),
-	})
-	return nil
-}
-
-func (tss *CookieStore[T]) Delete(ctx context.Context, writer http.ResponseWriter, session *Session[T]) error {
-	http.SetCookie(writer, &http.Cookie{
-		Name:     tss.cookieName,
-		HttpOnly: true,
-		MaxAge:   -1,
-	})
-	return tss.deleteItem(ctx, session.ID) // delete it after cookie removal to increase chances to clear session
-}
-
-func (tss *CookieStore[T]) DeleteUnparsed(writer http.ResponseWriter, req *http.Request) error {
-	http.SetCookie(writer, &http.Cookie{
-		Name:     tss.cookieName,
-		HttpOnly: true,
-		MaxAge:   -1,
-	})
-	if cookie, err := req.Cookie(tss.cookieName); err == nil {
-		return tss.deleteItem(req.Context(), cookie.Value)
 	}
-	return nil
 }
 
 // New session with random ID and pre-created state.

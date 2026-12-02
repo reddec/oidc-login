@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"html"
 	"net/http"
 
 	oidclogin "github.com/reddec/oidc-login"
@@ -35,7 +36,7 @@ func main() {
 	private.HandleFunc("/private/hello", func(writer http.ResponseWriter, request *http.Request) {
 		name := oidclogin.User(request)
 		writer.Header().Set("Content-Type", "text/html")
-		_, _ = writer.Write([]byte("<html><body><h1>Hello, " + name + "</h1></body></html>"))
+		_, _ = writer.Write([]byte("<html><body><h1>Hello, " + html.EscapeString(name) + "!</h1></body></html>"))
 	})
 
 	private.HandleFunc("/private/another", func(writer http.ResponseWriter, request *http.Request) {

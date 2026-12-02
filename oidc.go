@@ -3,14 +3,17 @@ package oidclogin
 import (
 	"cmp"
 	"context"
+	"crypto/subtle"
 	"encoding/gob"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -21,8 +24,9 @@ import (
 )
 
 const (
-	stateSize = 16
-	nonceSize = 16
+	stateSize     = 16
+	nonceSize     = 16
+	logoutTimeout = 30 * time.Second
 )
 
 var (
@@ -442,6 +446,7 @@ func (svc *OIDC) getIDToken(writer http.ResponseWriter, request *http.Request, s
 	}
 
 	// save new token
+	session.State.OAuthToken = newToken
 	if err := svc.sessions.Save(writer, request, session); err != nil {
 		// ignore session error - request authorized, so we may want to process it instead of dropping.
 		svc.logWarn("failed commit session after validation:", err)
@@ -493,6 +498,9 @@ func (svc *OIDC) unauthorizedRequest(writer http.ResponseWriter, request *http.R
 	}
 
 	sitePath := request.URL.Path
+	if !isLocalPath(sitePath) {
+		sitePath = "/"
+	}
 	if request.URL.RawQuery != "" {
 		sitePath += "?" + request.URL.RawQuery
 	}
@@ -523,8 +531,8 @@ func (svc *OIDC) handlerCallback(writer http.ResponseWriter, request *http.Reque
 		return fmt.Errorf("get session: %w", err)
 	}
 
-	if request.URL.Query().Get("state") != session.State.State {
-		return ErrOAuthStateMismatch
+	if err := validateCallbackTransaction(session, request); err != nil {
+		return err
 	}
 
 	oauth2Token, err := svc.getConfig(request).Exchange(request.Context(), request.URL.Query().Get("code"))
@@ -542,7 +550,7 @@ func (svc *OIDC) handlerCallback(writer http.ResponseWriter, request *http.Reque
 		return fmt.Errorf("verify ID token: %w", err)
 	}
 
-	if idToken.Nonce != session.State.Nonce {
+	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(session.State.Nonce)) != 1 {
 		return ErrOAuthNonceMismatch
 	}
 
@@ -552,7 +560,11 @@ func (svc *OIDC) handlerCallback(writer http.ResponseWriter, request *http.Reque
 
 	if v := writer.Header().Get("Location"); v == "" {
 		// redirect to root url if postAuth didn't set location
-		writer.Header().Set("Location", cmp.Or(session.State.RedirectTo, svc.getServerURL(request)))
+		redirectTo := session.State.RedirectTo
+		if !isLocalPath(redirectTo) {
+			redirectTo = ""
+		}
+		writer.Header().Set("Location", cmp.Or(redirectTo, svc.getServerURL(request)))
 	}
 
 	// cleanup session to reduce size
@@ -582,7 +594,7 @@ func (svc *OIDC) logout(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	if err := svc.sessions.Delete(request.Context(), writer, session); err != nil {
+	if err := svc.sessions.Delete(writer, request, session); err != nil {
 		svc.logWarn("destroy session on logout:", err)
 	}
 
@@ -607,18 +619,65 @@ func (svc *OIDC) requestEndSession(ctx context.Context, rawToken string) {
 		svc.logInfo("IDP is not supporting logout URL")
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc.logoutURL+"?id_token_hint="+rawToken, nil)
+	endpoint, err := url.Parse(svc.logoutURL)
 	if err != nil {
-		svc.logWarn("create logout sub-request to IDP:", err)
+		svc.logWarn("parse logout URL:", err)
 		return
 	}
-	res, err := http.DefaultClient.Do(req)
+	query := endpoint.Query()
+	query.Set("id_token_hint", rawToken)
+	endpoint.RawQuery = query.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		svc.logWarn("execute logout sub-request to IDP:", err)
+		svc.logWarn("create logout sub-request to IDP:", redactToken(err, rawToken))
+		return
+	}
+	client := &http.Client{
+		Timeout: logoutTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		svc.logWarn("execute logout sub-request to IDP:", redactToken(err, rawToken))
 		return
 	}
 	defer res.Body.Close() //nolint:errcheck
 	_, _ = io.Copy(io.Discard, res.Body)
+}
+
+func validateCallbackTransaction(session *sessions.Session[storeItem], request *http.Request) error {
+	if session.State.State == "" || session.State.OAuthToken != nil || session.State.IDToken != nil {
+		return ErrOAuthStateMismatch
+	}
+	if session.State.Nonce == "" {
+		return ErrOAuthNonceMismatch
+	}
+	if subtle.ConstantTimeCompare([]byte(request.URL.Query().Get("state")), []byte(session.State.State)) != 1 {
+		return ErrOAuthStateMismatch
+	}
+	return nil
+}
+
+func isLocalPath(value string) bool {
+	if value == "" || value[0] != '/' || strings.HasPrefix(value, "//") {
+		return false
+	}
+	return !strings.ContainsFunc(value, func(r rune) bool {
+		return r == '\\' || unicode.IsControl(r)
+	})
+}
+
+func redactToken(err error, token string) string {
+	if err == nil {
+		return ""
+	}
+	if token == "" {
+		return err.Error()
+	}
+	return strings.ReplaceAll(err.Error(), token, "[REDACTED]")
 }
 
 func (svc *OIDC) beforeAuth(writer http.ResponseWriter, request *http.Request) error {
